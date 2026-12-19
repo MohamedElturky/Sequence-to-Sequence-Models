@@ -9,6 +9,7 @@
 | `utils.py` | checkpoint save/load, BLEU (sacrebleu), attention heat-map, loss curve |
 | `train.py` | training, validation, resume, best-checkpoint, test BLEU for several beam sizes, attention plots |
 | `sweep.py` | one-factor-at-a-time hyper-parameter experiments -> `sweep_results.csv` |
+| `translate.py` | loads `runs/base/best.pt` and translates one French sentence (the live demo) |
 
 ## Data (already inside the repo)
 | folder | content |
@@ -52,6 +53,16 @@ python sweep.py --out_dir runs/sweep --max_test 500 --epochs 4
 Defaults = handout table (embed 256, hidden 512, 1 layer, dropout 0.3, batch 32, lr 1e-3, 10 epochs).
 
 Outputs in `--out_dir`: `best.pt`, `last.pt`, `history.json`, `loss_curve.png`, `test_translations_beam*.tsv`, `attention/*.png`, `metrics.json`.
+
+## Translate one sentence
+
+```bash
+python translate.py "je vais prendre ma voiture ."
+```
+
+It loads `runs/base/best.pt`, runs beam search with beam 5 and prints the translation; without an argument it
+uses a default French sentence. `train.py` writes the checkpoint at the end of every run, so this works as soon
+as the training finishes.
 
 **Runtime** (CPU, no GPU): about 4–5 minutes per epoch on the full 8,701 pairs, so a 10-epoch run is roughly 45–60 minutes plus a few minutes for beam-search evaluation. A GPU is much faster; `train.py` picks `cuda` automatically.
 
