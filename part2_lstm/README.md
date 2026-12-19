@@ -25,8 +25,8 @@
 
 ## Run
 ```bash
-pip install -r requirements.txt
 cd part2_lstm
+pip install -r requirements.txt
 python train.py --out_dir runs/base
 ```
 
