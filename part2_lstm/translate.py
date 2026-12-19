@@ -1,13 +1,5 @@
-"""Translate one French sentence with the trained model.
-
-    python translate.py "je vais prendre ma voiture ."
-
-Needs runs/base/best.pt, which train.py writes at the end of a run.
-"""
 import sys
-
 import torch
-
 from data import load_all
 from decoding import beam_search
 from model import Seq2SeqLSTM
@@ -29,5 +21,7 @@ def translate(sentence, beam_size=5):
 
 
 if __name__ == "__main__":
-    text = " ".join(sys.argv[1:]).strip() or "je vais prendre ma voiture ."
-    print(text, "->", translate(text))
+    args = sys.argv[1:]
+    sentence = args[0] if args else "je vais prendre ma voiture ."
+    beam = int(args[1]) if len(args) > 1 else 5
+    print(f"beam={beam} | {sentence} -> {translate(sentence, beam)}")
