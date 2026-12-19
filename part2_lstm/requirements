@@ -1,0 +1,6 @@
+torch
+transformers
+sacrebleu
+matplotlib
+numpy
+pandas
