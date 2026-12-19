@@ -85,11 +85,31 @@ Outputs in `--out_dir`: `best.pt`, `last.pt`, `history.json`, `loss_curve.png`, 
 - **Source ends with `<eos>`; target input starts with `<bos>`, target output ends with `<eos>`.**
 - **`@@` cleaning**: the corpus mixes pre-tokenised and clean French; without cleaning the model learns to emit `@@`.
 
-## Experiments / justification (fill in with YOUR numbers from `sweep_results.csv`)
-| run | change | val loss | BLEU beam5 | comment |
+## Experiments and results
+
+I ran every configuration in the sweep with 4 epochs so the comparison is fair, then trained the final
+model with the handout settings for 10 epochs.
+
+| run | change | val loss | BLEU beam 5 | comment |
 |---|---|---|---|---|
-| baseline | – | | | |
-| layers2 | 2 layers | | | |
-| drop0.1 / drop0.5 | dropout | | | |
-| lr5e-4 / lr2e-3 | learning rate | | | |
-| hid256 / emb128 | capacity | | | |
+| baseline | – | 1.224 | 50.66 | reference |
+| drop0.1 | dropout 0.1 | 1.133 | 55.37 | best BLEU in the sweep |
+| lr2e-3 | learning rate 2e-3 | 1.211 | 53.59 | very close to drop0.1 |
+| emb128 | embedding 128 | 1.307 | 45.17 | smaller and worse |
+| layers2 | 2 layers | 1.376 | 41.65 | slower, needs more than 4 epochs |
+| drop0.5 | dropout 0.5 | 1.424 | 40.31 | too much dropout |
+| lr5e-4 | learning rate 5e-4 | 1.459 | 39.19 | learns too slowly |
+| hid256 | hidden 256 | 1.473 | 36.39 | not enough capacity |
+
+Final model (baseline settings, 10 epochs): best val loss 1.12 at epoch 9,
+BLEU 60.24 with greedy decoding and 60.95 with beam 5.
+
+What I take from this:
+
+- Dropout 0.1 learned faster than the default 0.3 at the same budget, and 0.5 was clearly too strong for
+  a model this small.
+- Learning rate 2e-3 was almost as good as dropout 0.1; 5e-4 was too slow to converge in the same time.
+- Two layers and hidden 256 both need more epochs than 4 to pay off, so the extra cost was not worth it here.
+- Beam search helps in every single run: beam 5 is above greedy everywhere.
+- In the 10-epoch run the training loss keeps falling to 0.11 while the validation loss flattens around
+  1.13 after epoch 6, so training longer would only overfit.
