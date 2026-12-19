@@ -26,7 +26,7 @@
 
 ## Run
 ```bash
-pip install -r requirements.txt.txt
+pip install -r requirements.txt
 cd part2_lstm
 
 # 1) look at what is in the folders (optional, but it tells you if a path is wrong)
