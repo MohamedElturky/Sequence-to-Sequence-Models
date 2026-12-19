@@ -1,18 +1,13 @@
-"""Beam search decoding (one sentence at a time; the K beams are batched together)."""
 import torch
 import torch.nn.functional as F
 
 
 def tidy(text):
-    """Safety net: a tokenizer without a decoder leaves the '▁' / 'Ġ' word markers in the
-    decoded string, which would silently wreck the BLEU score. Collapse them to spaces."""
     return " ".join(text.replace("▁", " ").replace("Ġ", " ").split())
 
 
 @torch.no_grad()
 def beam_search(model, src, src_len, bos_id, eos_id, beam_size=5, max_len=32, length_alpha=0.7):
-    """src: (1,n) LongTensor, src_len: (1,). Returns dict(tokens, attn, score) of the best hypothesis.
-    Final ranking uses  sum(log p) / len**length_alpha  (length normalisation; alpha=0 -> raw log-prob)."""
     model.eval()
     dev = src.device
     enc_out, keys, mask, state = model.encode(src, src_len)
@@ -59,7 +54,6 @@ def beam_search(model, src, src_len, bos_id, eos_id, beam_size=5, max_len=32, le
 @torch.no_grad()
 def translate_dataset(model, dataset, tgt_tok, bos_id, eos_id, device, beam_size=5,
                       max_len=32, length_alpha=0.7, limit=None):
-    """Returns (hypotheses, references) as raw strings."""
     hyps, refs = [], []
     n = len(dataset) if limit is None else min(limit, len(dataset))
     for i in range(n):

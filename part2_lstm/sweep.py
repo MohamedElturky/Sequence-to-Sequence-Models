@@ -1,7 +1,3 @@
-"""Hyper-parameter experiments (the lab asks you to experiment + justify). Results -> <root>/sweep_results.csv
-
-  python sweep.py --train ... --val ... --test ... --src_tok ... --tgt_tok ... --out_dir runs/sweep --max_test 500
-"""
 import copy, csv, os
 
 from train import build_parser, run

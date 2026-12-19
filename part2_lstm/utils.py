@@ -38,7 +38,6 @@ def compute_bleu(hyps, refs):
 
 # ------------------------------------------------------------------ plots
 def plot_attention(attn, src_tokens, tgt_tokens, path, title=""):
-    """attn: (T_tgt, n_src) tensor. Rows = generated English tokens, columns = French source tokens."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt

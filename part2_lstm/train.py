@@ -1,17 +1,10 @@
-"""Train / evaluate the Bi-LSTM + additive-attention French->English NMT model.
-
-Example:
-  python train.py --train data/train.csv --val data/val.csv --test data/test.csv \
-      --src_col fr --tgt_col en --src_tok tokenizers/fr --tgt_tok tokenizers/en --out_dir runs/base
-"""
-import argparse, csv, json, os, time
+import argparse, json, os, time
 
 import torch
 import torch.nn as nn
 from torch.utils.data import DataLoader
 
-from data import (ParallelDataset, get_special_ids, load_tokenizer, make_collate, read_parallel,
-                  resolve_split)
+from data import load_all, make_collate
 from decoding import beam_search, translate_dataset
 from model import Seq2SeqLSTM
 from utils import (compute_bleu, count_params, load_checkpoint, plot_attention, plot_history,
@@ -20,16 +13,10 @@ from utils import (compute_bleu, count_params, load_checkpoint, plot_attention, 
 
 def build_parser():
     p = argparse.ArgumentParser()
-    # data
-    p.add_argument("--data_dir", help="folder holding the corpus; train/val/test files are auto-detected inside it")
-    p.add_argument("--train"); p.add_argument("--val"); p.add_argument("--test")
-    p.add_argument("--src_col", default="fr"); p.add_argument("--tgt_col", default="en")
-    p.add_argument("--src_tok", required=True); p.add_argument("--tgt_tok", required=True)
+    # data (paths are not options: data.py knows where the corpus is)
     p.add_argument("--max_len", type=int, default=32)
-    p.add_argument("--no_clean_artifacts", action="store_true",
-                   help="keep the BPE '@@' continuation markers that pollute 13.6%% of the training French")
-    p.add_argument("--max_train", type=int, default=None, help="debug: use only first N training pairs")
-    p.add_argument("--max_test", type=int, default=None, help="evaluate BLEU on first N test sentences only")
+    p.add_argument("--max_train", type=int, default=None, help="debug: use only the first N training pairs")
+    p.add_argument("--max_test", type=int, default=None, help="evaluate BLEU on the first N test sentences only")
     # model (defaults = lab handout)
     p.add_argument("--embed_size", type=int, default=256)
     p.add_argument("--hidden_size", type=int, default=512)
@@ -75,19 +62,15 @@ def run(args):
     set_seed(args.seed)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     os.makedirs(args.out_dir, exist_ok=True)
+    best_path = os.path.join(args.out_dir, "best.pt")
+    if args.eval_only and not os.path.isfile(best_path):
+        raise SystemExit(f"--eval_only needs {best_path}, which does not exist yet. Run the training first.")
+    if args.resume and not os.path.isfile(args.resume):
+        raise SystemExit(f"--resume {args.resume} not found.")
 
-    src_tok, tgt_tok = load_tokenizer(args.src_tok), load_tokenizer(args.tgt_tok)
-    src_sp, tgt_sp = get_special_ids(src_tok), get_special_ids(tgt_tok)
-
-    def make(name, limit=None):
-        spec = getattr(args, name) or args.data_dir
-        assert spec, f"give --{name} or --data_dir"
-        spec = resolve_split(spec, name)
-        print(f"{name}: {spec}")
-        s, t = read_parallel(spec, args.src_col, args.tgt_col)
-        if limit: s, t = s[:limit], t[:limit]
-        return ParallelDataset(s, t, src_tok, tgt_tok, src_sp, tgt_sp, args.max_len,
-                               clean=not args.no_clean_artifacts)
+    src_tok, tgt_tok, src_sp, tgt_sp, build = load_all(args.max_len)
+    train_ds, val_ds, test_ds = build("train", args.max_train), build("validation"), build("test")
+    print(f"train={len(train_ds)}  val={len(val_ds)}  test={len(test_ds)}")
 
     collate = make_collate(src_sp.pad, tgt_sp.pad)
     model = Seq2SeqLSTM(len(src_tok), len(tgt_tok), src_sp.pad, tgt_sp.pad, args.embed_size,
@@ -98,14 +81,12 @@ def run(args):
     optimizer = torch.optim.Adam(model.parameters(), lr=args.lr)
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, factor=0.5, patience=1)
     history, best_val, start_epoch = [], float("inf"), 1
-    best_path, last_path = os.path.join(args.out_dir, "best.pt"), os.path.join(args.out_dir, "last.pt")
+    last_path = os.path.join(args.out_dir, "last.pt")
     metrics = {}
 
     if not args.eval_only:
-        train_ds, val_ds = make("train", args.max_train), make("val")
         train_dl = DataLoader(train_ds, args.batch_size, shuffle=True, collate_fn=collate)
         val_dl = DataLoader(val_ds, args.batch_size, shuffle=False, collate_fn=collate)
-        print(f"train={len(train_ds)}  val={len(val_ds)}")
         if args.resume:
             ck = load_checkpoint(args.resume, model, optimizer, scheduler, device)
             history, best_val, start_epoch = ck["history"], ck["best_val"], ck["epoch"] + 1
@@ -130,8 +111,6 @@ def run(args):
     # -------------------- final evaluation: best checkpoint, beam search + BLEU on test --------------------
     load_checkpoint(best_path, model, device=device)
     model.eval()
-    test_ds = make("test")
-    print(f"test sentences: {len(test_ds)}")
     for k in args.beam_sizes:
         hyps, refs = translate_dataset(model, test_ds, tgt_tok, tgt_sp.bos, tgt_sp.eos, device,
                                        k, args.max_len, args.length_alpha, args.max_test)

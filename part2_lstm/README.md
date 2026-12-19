@@ -5,11 +5,10 @@
 |---|---|
 | `model.py` | `Encoder` (Bi-LSTM), `AdditiveAttention`, `Seq2SeqLSTM` (decoder init, decoder step, output layer) |
 | `decoding.py` | `beam_search` (with length normalisation) + `translate_dataset` |
-| `data.py` | reads the corpus straight from the HuggingFace `save_to_disk` folders (`.arrow`), or csv/tsv/json/jsonl/parquet, or two text files; tokenizer loading (BPE, `transformers` used **only** here); dataset/collate with padding |
+| `data.py` | reads the corpus and the tokenizers that are in this repo (the paths are constants at the top of the file); tokenizer loading (BPE, `transformers` used **only** here); dataset/collate with padding |
 | `utils.py` | checkpoint save/load, BLEU (sacrebleu), attention heat-map, loss curve |
 | `train.py` | training, validation, resume, best-checkpoint, test BLEU for several beam sizes, attention plots |
 | `sweep.py` | one-factor-at-a-time hyper-parameter experiments -> `sweep_results.csv` |
-| `inspect_data.py` | prints the dataset and tokenizer folders (rows, columns, samples) before you train |
 
 ## Data (already inside the repo)
 | folder | content |
@@ -20,7 +19,7 @@
 
 * rows: **8,701 train / 485 validation / 486 test**; longest sentence is 18 BPE tokens, so `--max_len 32` never truncates.
 * the corpus is read **directly** from the `dataset.arrow` files; nothing has to be converted first. `.arrow` needs `pyarrow` (`pip install -r requirements.txt`).
-* **13.6% of the training French is pre-tokenised** and carries BPE continuation markers, e.g. `court d u@@ fs .`. `data.clean_bpe_artifacts` rejoins them at load time (`@@ ` means "join with the next piece"). Disable with `--no_clean_artifacts` if you want to show the difference.
+* **13.6% of the training French is pre-tokenised** and carries BPE continuation markers, e.g. `court d u@@ fs .`. `data.clean_bpe_artifacts` rejoins them at load time (`@@ ` means "join with the next piece").
 * the supplied `tokenizer.json` has **no decoder**, so `decode()` would return `▁je ▁suis ...` and BLEU would be scored on polluted text. `data.load_tokenizer` attaches the matching Metaspace decoder.
 * special ids in both tokenizers: `<unk>` 0, `<s>` 1, `</s>` 2, `<pad>` 3. `add_special_tokens=False` is used everywhere, so `<s>` / `</s>` are never doubled.
 
@@ -28,37 +27,27 @@
 ```bash
 pip install -r requirements.txt
 cd part2_lstm
-
-# 1) look at what is in the folders (optional, but it tells you if a path is wrong)
-python inspect_data.py ../parallel_en_fr_corpus-20261217T120815Z-1-001
-
-# 2) train with the handout defaults: the three folders above are auto-detected
-python train.py \
-    --data_dir ../parallel_en_fr_corpus-20261217T120815Z-1-001 \
-    --src_tok  ../tokenizer_fr-20261217T120743Z-1-001 \
-    --tgt_tok  ../tokenizer_en-20261217T120801Z-1-001 \
-    --out_dir  runs/base
+python train.py --out_dir runs/base
 ```
 
-Everything else is optional:
+The corpus and the tokenizers are found automatically by `data.py`, so nothing about the data is passed on
+the command line. Override only what you want to experiment with:
 
 ```bash
-# smoke test (a few seconds): 200 training pairs, 10 test sentences, one epoch
-python train.py --data_dir ../parallel_en_fr_corpus-20261217T120815Z-1-001 \
-    --src_tok ../tokenizer_fr-20261217T120743Z-1-001 --tgt_tok ../tokenizer_en-20261217T120801Z-1-001 \
-    --out_dir runs/smoke --max_train 200 --max_test 10 --epochs 1
+# a second layer, or a different dropout
+python train.py --out_dir runs/layers2 --num_layers 2
+python train.py --out_dir runs/drop01  --dropout 0.1
 
-# continue a run / only re-evaluate a saved checkpoint
-python train.py ... --resume runs/base/last.pt --epochs 15
-python train.py ... --eval_only --out_dir runs/base
+# smoke test (a few seconds): 200 training pairs, 10 test sentences, one epoch
+python train.py --out_dir runs/smoke --max_train 200 --max_test 10 --epochs 1
+
+# continue a run, or only re-evaluate a saved checkpoint
+python train.py --out_dir runs/base --resume runs/base/last.pt --epochs 15
+python train.py --out_dir runs/base --eval_only
 
 # hyper-parameter experiments -> runs/sweep/sweep_results.csv
-python sweep.py --data_dir ../parallel_en_fr_corpus-20261217T120815Z-1-001 \
-    --src_tok ../tokenizer_fr-20261217T120743Z-1-001 --tgt_tok ../tokenizer_en-20261217T120801Z-1-001 \
-    --out_dir runs/sweep --max_test 500
+python sweep.py --out_dir runs/sweep --max_test 500 --epochs 4
 ```
-
-`--train/--val/--test` still accept a single file with `fr`/`en` columns, or `file.fr,file.en`, if you ever want to swap the corpus.
 
 Defaults = handout table (embed 256, hidden 512, 1 layer, dropout 0.3, batch 32, lr 1e-3, 10 epochs).
 

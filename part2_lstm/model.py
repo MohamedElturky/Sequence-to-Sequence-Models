@@ -1,4 +1,3 @@
-"""Part 2: Bi-LSTM encoder / LSTM decoder with Additive (Bahdanau) attention."""
 import random
 
 import torch
@@ -8,7 +7,6 @@ from torch.nn.utils.rnn import pack_padded_sequence, pad_packed_sequence
 
 
 class Encoder(nn.Module):
-    """Bidirectional LSTM. Forward/backward states are concatenated -> (B, n, 2h)."""
 
     def __init__(self, vocab_size, embed_size, hidden_size, num_layers, dropout, pad_id):
         super().__init__()
@@ -29,7 +27,6 @@ class Encoder(nn.Module):
 
 
 class AdditiveAttention(nn.Module):
-    """score(s, h_i) = v^T tanh(W_q s + W_k h_i)  ->  softmax over (non-pad) source positions."""
 
     def __init__(self, query_dim, key_dim, attn_dim):
         super().__init__()
