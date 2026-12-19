@@ -33,7 +33,7 @@ def load_checkpoint(path, model, optimizer=None, scheduler=None, device="cpu"):
 # ------------------------------------------------------------------ BLEU
 def compute_bleu(hyps, refs):
     import sacrebleu
-    return sacrebleu.corpus_bleu(hyps, [refs]).score
+    return sacrebleu.corpus_bleu(hyps, [refs], force=True).score
 
 
 # ------------------------------------------------------------------ plots
