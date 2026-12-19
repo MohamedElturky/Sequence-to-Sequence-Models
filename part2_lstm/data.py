@@ -1,4 +1,9 @@
-"""Data loading + BPE tokenisation (transformers is used ONLY for tokenisation)."""
+"""Data loading + BPE tokenisation (transformers is used ONLY for tokenisation).
+
+The corpus shipped in the repo is a HuggingFace `datasets` save_to_disk folder:
+    parallel_en_fr_corpus/{train,validation,test}/dataset.arrow   (columns: text_fr, text_en)
+`--data_dir` therefore works directly on that folder; .arrow is read with pyarrow.
+"""
 import csv, json, os
 from dataclasses import dataclass
 
@@ -8,7 +13,11 @@ from torch.utils.data import Dataset
 
 
 # ------------------------------------------------------------------ reading raw parallel text
-ALIASES = {"fr": ["fr", "french", "fra", "src", "source"], "en": ["en", "english", "eng", "tgt", "target"]}
+ALIASES = {
+    "fr": ["fr", "french", "fra", "src", "source", "text_fr", "fr_text", "sentence_fr"],
+    "en": ["en", "english", "eng", "tgt", "target", "text_en", "en_text", "sentence_en"],
+}
+ARROW_NAME = "dataset.arrow"
 
 
 def _pick(keys, wanted):
@@ -34,9 +43,31 @@ def _from_records(records, src_col, tgt_col):
     return src, tgt
 
 
+def is_arrow_split(path):
+    """True when `path` is a folder holding a HuggingFace dataset.arrow file."""
+    return os.path.isdir(path) and os.path.isfile(os.path.join(path, ARROW_NAME))
+
+
+def read_arrow_split(path, src_col="fr", tgt_col="en"):
+    """Read one split folder (the one holding dataset.arrow) into two lists of strings."""
+    try:
+        import pyarrow as pa
+    except ImportError as exc:                      # pragma: no cover - dependency hint
+        raise ImportError(
+            "reading the .arrow corpus needs pyarrow: pip install pyarrow "
+            "(it is already installed if you have `datasets`)") from exc
+    with pa.memory_map(os.path.join(path, ARROW_NAME), "rb") as source:
+        table = pa.ipc.open_stream(source).read_all()   # save_to_disk writes an IPC *stream*, not a file
+    sk, tk = _pick(table.column_names, src_col), _pick(table.column_names, tgt_col)
+    return ([str(x).strip() for x in table.column(sk).to_pylist()],
+            [str(x).strip() for x in table.column(tk).to_pylist()])
+
+
 def read_parallel(spec, src_col="fr", tgt_col="en"):
-    """spec = 'file.csv|tsv|json|jsonl|parquet'  (columns src_col/tgt_col)
+    """spec = a split folder holding dataset.arrow, a file (.csv/.tsv/.json/.jsonl/.parquet),
           or 'file.fr,file.en' (two plain-text files, one sentence per line)."""
+    if is_arrow_split(spec):
+        return read_arrow_split(spec, src_col, tgt_col)
     if "," in spec:
         a, b = spec.split(",")
         with open(a, encoding="utf-8") as fa, open(b, encoding="utf-8") as fb:
@@ -73,12 +104,25 @@ class Special:
     eos: int
 
 
+def _attach_decoder(tok):
+    """The supplied tokenizer.json has no decoder, so decode() returns '▁je ▁suis ...' with the
+    word marker left in the text, and BLEU would be scored on polluted strings. Attach the
+    Metaspace decoder that matches the tokenizer's Metaspace pre-tokenizer."""
+    backend = getattr(tok, "backend_tokenizer", None)
+    if backend is not None and getattr(backend, "decoder", None) is None:
+        from tokenizers import decoders
+        backend.decoder = decoders.Metaspace(replacement="▁", prepend_scheme="always", split=True)
+    return tok
+
+
 def load_tokenizer(path):
     from transformers import AutoTokenizer, PreTrainedTokenizerFast
     path = resolve_tokenizer(path)
     if os.path.isfile(path) and path.endswith(".json"):
-        return PreTrainedTokenizerFast(tokenizer_file=path)
-    return AutoTokenizer.from_pretrained(path)
+        tok = PreTrainedTokenizerFast(tokenizer_file=path)
+    else:
+        tok = AutoTokenizer.from_pretrained(path)
+    return _attach_decoder(tok)
 
 
 def get_special_ids(tok):
@@ -95,11 +139,23 @@ def get_special_ids(tok):
     return Special(tok.pad_token_id, bos, eos)
 
 
+# ------------------------------------------------------------------ text cleanup
+def clean_bpe_artifacts(text):
+    """13.6% of the training French sentences arrive pre-tokenised, e.g. 'court d u@@ fs .'.
+    '@@ ' is BPE's 'join with the next piece' marker, so dropping it rejoins the word
+    ('dufs'); leaving it in teaches the model to emit '@@' in its translations."""
+    if "@@" not in text:
+        return text
+    return " ".join(text.replace("@@ ", "").split())
+
+
 # ------------------------------------------------------------------ dataset
 class ParallelDataset(Dataset):
     """Each item: (src_ids + [eos],  [bos] + tgt_ids,  tgt_ids + [eos]); everything <= max_len tokens."""
-
-    def __init__(self, src_texts, tgt_texts, src_tok, tgt_tok, src_sp, tgt_sp, max_len=32):
+    def __init__(self, src_texts, tgt_texts, src_tok, tgt_tok, src_sp, tgt_sp, max_len=32, clean=True):
+        if clean:
+            src_texts = [clean_bpe_artifacts(t) for t in src_texts]
+            tgt_texts = [clean_bpe_artifacts(t) for t in tgt_texts]
         s_ids = src_tok(src_texts, add_special_tokens=False)["input_ids"]
         t_ids = tgt_tok(tgt_texts, add_special_tokens=False)["input_ids"]
         self.items, self.src_texts, self.tgt_texts = [], [], []
@@ -137,11 +193,25 @@ def _all_files(root):
     return sorted(os.path.join(d, f) for d, _, fs in os.walk(root) for f in fs)
 
 
+def _arrow_split(path, split):
+    """Find the folder of this split inside a save_to_disk corpus (train/validation/test)."""
+    for d, _, fs in os.walk(path):
+        if ARROW_NAME in fs and any(w in os.path.basename(d).lower() for w in SPLIT_WORDS[split]):
+            return d
+    return None
+
+
 def resolve_split(path, split, src_lang="fr", tgt_lang="en"):
     """If `path` is a folder, find the file(s) of this split inside it (searching sub-folders too).
-    Otherwise return `path` unchanged (file or 'a,b' pair)."""
+    Handles a save_to_disk corpus (returns the folder holding dataset.arrow), a tabular file,
+    or a plain-text pair. Otherwise return `path` unchanged (file or 'a,b' pair)."""
     if "," in path or not os.path.isdir(path):
         return path
+    if is_arrow_split(path):                          # already pointed at one split folder
+        return path
+    arrow = _arrow_split(path, split)
+    if arrow is not None:
+        return arrow
     files = [f for f in _all_files(path)
              if any(w in os.path.basename(f).lower() for w in SPLIT_WORDS[split])]
     tab = [f for f in files if f.lower().endswith(TABULAR)]

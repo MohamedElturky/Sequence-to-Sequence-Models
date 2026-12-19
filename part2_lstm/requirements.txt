@@ -4,3 +4,4 @@ sacrebleu
 matplotlib
 numpy
 pandas
+pyarrow

@@ -26,6 +26,8 @@ def build_parser():
     p.add_argument("--src_col", default="fr"); p.add_argument("--tgt_col", default="en")
     p.add_argument("--src_tok", required=True); p.add_argument("--tgt_tok", required=True)
     p.add_argument("--max_len", type=int, default=32)
+    p.add_argument("--no_clean_artifacts", action="store_true",
+                   help="keep the BPE '@@' continuation markers that pollute 13.6%% of the training French")
     p.add_argument("--max_train", type=int, default=None, help="debug: use only first N training pairs")
     p.add_argument("--max_test", type=int, default=None, help="evaluate BLEU on first N test sentences only")
     # model (defaults = lab handout)
@@ -84,7 +86,8 @@ def run(args):
         print(f"{name}: {spec}")
         s, t = read_parallel(spec, args.src_col, args.tgt_col)
         if limit: s, t = s[:limit], t[:limit]
-        return ParallelDataset(s, t, src_tok, tgt_tok, src_sp, tgt_sp, args.max_len)
+        return ParallelDataset(s, t, src_tok, tgt_tok, src_sp, tgt_sp, args.max_len,
+                               clean=not args.no_clean_artifacts)
 
     collate = make_collate(src_sp.pad, tgt_sp.pad)
     model = Seq2SeqLSTM(len(src_tok), len(tgt_tok), src_sp.pad, tgt_sp.pad, args.embed_size,

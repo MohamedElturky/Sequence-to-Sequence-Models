@@ -5,30 +5,66 @@
 |---|---|
 | `model.py` | `Encoder` (Bi-LSTM), `AdditiveAttention`, `Seq2SeqLSTM` (decoder init, decoder step, output layer) |
 | `decoding.py` | `beam_search` (with length normalisation) + `translate_dataset` |
-| `data.py` | readers (csv/tsv/json/jsonl/parquet or 2 text files), tokenizer loading (BPE, `transformers` used **only** here), dataset/collate with padding |
+| `data.py` | reads the corpus straight from the HuggingFace `save_to_disk` folders (`.arrow`), or csv/tsv/json/jsonl/parquet, or two text files; tokenizer loading (BPE, `transformers` used **only** here); dataset/collate with padding |
 | `utils.py` | checkpoint save/load, BLEU (sacrebleu), attention heat-map, loss curve |
 | `train.py` | training, validation, resume, best-checkpoint, test BLEU for several beam sizes, attention plots |
 | `sweep.py` | one-factor-at-a-time hyper-parameter experiments -> `sweep_results.csv` |
+| `inspect_data.py` | prints the dataset and tokenizer folders (rows, columns, samples) before you train |
 
-## Run (data already inside the repo)
+## Data (already inside the repo)
+| folder | content |
+|---|---|
+| `parallel_en_fr_corpus-20261217T120815Z-1-001/` | `parallel_en_fr_corpus/{train,validation,test}/dataset.arrow`, columns `text_fr` and `text_en` |
+| `tokenizer_fr-20261217T120743Z-1-001/` | French BPE tokenizer (`tokenizer.json`) |
+| `tokenizer_en-20261217T120801Z-1-001/` | English BPE tokenizer (`tokenizer.json`) |
+
+* rows: **8,701 train / 485 validation / 486 test**; longest sentence is 18 BPE tokens, so `--max_len 32` never truncates.
+* the corpus is read **directly** from the `dataset.arrow` files; nothing has to be converted first. `.arrow` needs `pyarrow` (`pip install -r requirements.txt`).
+* **13.6% of the training French is pre-tokenised** and carries BPE continuation markers, e.g. `court d u@@ fs .`. `data.clean_bpe_artifacts` rejoins them at load time (`@@ ` means "join with the next piece"). Disable with `--no_clean_artifacts` if you want to show the difference.
+* the supplied `tokenizer.json` has **no decoder**, so `decode()` would return `▁je ▁suis ...` and BLEU would be scored on polluted text. `data.load_tokenizer` attaches the matching Metaspace decoder.
+* special ids in both tokenizers: `<unk>` 0, `<s>` 1, `</s>` 2, `<pad>` 3. `add_special_tokens=False` is used everywhere, so `<s>` / `</s>` are never doubled.
+
+## Run
 ```bash
-# 1) see what is in the folders (send me this output if something fails)
-python inspect_data.py ../parallel_en_fr_corpus-.../ 
-# 2) train: files + tokenizers are auto-detected inside the given folders
-python train.py --data_dir ../parallel_en_fr_corpus-... --src_tok ../tokenizer_fr-... --tgt_tok ../tokenizer_en-... --out_dir runs/base
+pip install -r requirements.txt.txt
+cd part2_lstm
 
-# explicit alternative
+# 1) look at what is in the folders (optional, but it tells you if a path is wrong)
+python inspect_data.py ../parallel_en_fr_corpus-20261217T120815Z-1-001
 
-pip install -r requirements.txt
-python train.py --train data/train.csv --val data/val.csv --test data/test.csv \
-    --src_col fr --tgt_col en --src_tok tokenizers/fr --tgt_tok tokenizers/en --out_dir runs/base
-python train.py ... --resume runs/base/last.pt --epochs 15       # resume
-python train.py ... --eval_only --out_dir runs/base               # reload best.pt and test
-python sweep.py  ... --out_dir runs/sweep --max_test 500          # experiments
+# 2) train with the handout defaults: the three folders above are auto-detected
+python train.py \
+    --data_dir ../parallel_en_fr_corpus-20261217T120815Z-1-001 \
+    --src_tok  ../tokenizer_fr-20261217T120743Z-1-001 \
+    --tgt_tok  ../tokenizer_en-20261217T120801Z-1-001 \
+    --out_dir  runs/base
 ```
-`--train` accepts a single file with `fr`/`en` columns, or `file.fr,file.en` (two text files).
+
+Everything else is optional:
+
+```bash
+# smoke test (a few seconds): 200 training pairs, 10 test sentences, one epoch
+python train.py --data_dir ../parallel_en_fr_corpus-20261217T120815Z-1-001 \
+    --src_tok ../tokenizer_fr-20261217T120743Z-1-001 --tgt_tok ../tokenizer_en-20261217T120801Z-1-001 \
+    --out_dir runs/smoke --max_train 200 --max_test 10 --epochs 1
+
+# continue a run / only re-evaluate a saved checkpoint
+python train.py ... --resume runs/base/last.pt --epochs 15
+python train.py ... --eval_only --out_dir runs/base
+
+# hyper-parameter experiments -> runs/sweep/sweep_results.csv
+python sweep.py --data_dir ../parallel_en_fr_corpus-20261217T120815Z-1-001 \
+    --src_tok ../tokenizer_fr-20261217T120743Z-1-001 --tgt_tok ../tokenizer_en-20261217T120801Z-1-001 \
+    --out_dir runs/sweep --max_test 500
+```
+
+`--train/--val/--test` still accept a single file with `fr`/`en` columns, or `file.fr,file.en`, if you ever want to swap the corpus.
+
 Defaults = handout table (embed 256, hidden 512, 1 layer, dropout 0.3, batch 32, lr 1e-3, 10 epochs).
+
 Outputs in `--out_dir`: `best.pt`, `last.pt`, `history.json`, `loss_curve.png`, `test_translations_beam*.tsv`, `attention/*.png`, `metrics.json`.
+
+**Runtime** (CPU, no GPU): about 4–5 minutes per epoch on the full 8,701 pairs, so a 10-epoch run is roughly 45–60 minutes plus a few minutes for beam-search evaluation. A GPU is much faster; `train.py` picks `cuda` automatically.
 
 ## Checklist from the handout
 - Bi-LSTM encoder, fwd/bwd states concatenated (B, n, 2h) – `Encoder`; padding handled with `pack_padded_sequence`.
@@ -46,7 +82,8 @@ Outputs in `--out_dir`: `best.pt`, `last.pt`, `history.json`, `loss_curve.png`, 
 - **ReduceLROnPlateau (×0.5, patience 1)**: lr 1e-3 is fixed by the handout; this only lowers it when val loss stalls.
 - **Length normalisation** `score / len^0.7` in beam search: raw log-prob favours short outputs.
 - **Max length 32** tokens (same as Part 1); longer sentences are truncated (BLEU is computed against the full reference).
-- Source ends with `<eos>`; target input starts with `<bos>`, target output ends with `<eos>`.
+- **Source ends with `<eos>`; target input starts with `<bos>`, target output ends with `<eos>`.**
+- **`@@` cleaning**: the corpus mixes pre-tokenised and clean French; without cleaning the model learns to emit `@@`.
 
 ## Experiments / justification (fill in with YOUR numbers from `sweep_results.csv`)
 | run | change | val loss | BLEU beam5 | comment |

@@ -3,6 +3,12 @@ import torch
 import torch.nn.functional as F
 
 
+def tidy(text):
+    """Safety net: a tokenizer without a decoder leaves the '▁' / 'Ġ' word markers in the
+    decoded string, which would silently wreck the BLEU score. Collapse them to spaces."""
+    return " ".join(text.replace("▁", " ").replace("Ġ", " ").split())
+
+
 @torch.no_grad()
 def beam_search(model, src, src_len, bos_id, eos_id, beam_size=5, max_len=32, length_alpha=0.7):
     """src: (1,n) LongTensor, src_len: (1,). Returns dict(tokens, attn, score) of the best hypothesis.
@@ -61,6 +67,6 @@ def translate_dataset(model, dataset, tgt_tok, bos_id, eos_id, device, beam_size
         src = torch.tensor([src_ids], device=device)
         src_len = torch.tensor([len(src_ids)], device=device)
         out = beam_search(model, src, src_len, bos_id, eos_id, beam_size, max_len, length_alpha)
-        hyps.append(tgt_tok.decode(out["tokens"], skip_special_tokens=True).strip())
+        hyps.append(tidy(tgt_tok.decode(out["tokens"], skip_special_tokens=True)))
         refs.append(dataset.tgt_texts[i])
     return hyps, refs
